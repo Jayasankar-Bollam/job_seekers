@@ -84,16 +84,61 @@
 
 // module.exports = app;
 
+// const express = require("express");
+// const cookieParser = require("cookie-parser");
+// const cors = require("cors");
+
+// const app = express();
+
+// app.set("trust proxy", 1); // Render sits behind a proxy
+
+// const allowedOrigins = [
+//     "http://localhost:5173",
+//     "https://interview-ai-resume.vercel.app",
+// ];
+
+// app.use(
+//     cors({
+//         origin: (origin, callback) => {
+//             if (
+//                 !origin ||
+//                 allowedOrigins.includes(origin) ||
+//                 /^https://job-seekers-dun.vercel.app$/.test(origin)
+//             ) {
+//                 callback(null, true);
+//             } else {
+//                 callback(null, false); // reject without throwing a 500
+//             }
+//         },
+//         credentials: true,
+//     })
+// );
+
+// app.use(express.json());
+// app.use(cookieParser());
+
+// // routes as before
+
+// const authRouter = require("./routes/auth.routes");
+// const interviewRouter = require("./routes/interview.routes");
+
+// app.use("/api/auth", authRouter);
+// app.use("/api/interview", interviewRouter);
+
+// module.exports = app;
+
+
 const express = require("express");
 const cookieParser = require("cookie-parser");
 const cors = require("cors");
 
 const app = express();
 
-app.set("trust proxy", 1); // Render sits behind a proxy
+app.set("trust proxy", 1);
 
 const allowedOrigins = [
     "http://localhost:5173",
+    "https://job-seekers-dun.vercel.app",
     "https://interview-ai-resume.vercel.app",
 ];
 
@@ -103,11 +148,11 @@ app.use(
             if (
                 !origin ||
                 allowedOrigins.includes(origin) ||
-                /^https:\/\/interview-ai-resume-.*\.vercel\.app$/.test(origin)
+                /^https:\/\/job-seekers-dun-.*\.vercel\.app$/.test(origin)
             ) {
                 callback(null, true);
             } else {
-                callback(null, false); // reject without throwing a 500
+                callback(null, false);
             }
         },
         credentials: true,
@@ -117,12 +162,14 @@ app.use(
 app.use(express.json());
 app.use(cookieParser());
 
-// routes as before
-
 const authRouter = require("./routes/auth.routes");
 const interviewRouter = require("./routes/interview.routes");
 
 app.use("/api/auth", authRouter);
 app.use("/api/interview", interviewRouter);
+
+app.get("/", (req, res) => {
+    res.status(200).send("Interview AI Resume Analyzer API is running!");
+});
 
 module.exports = app;
