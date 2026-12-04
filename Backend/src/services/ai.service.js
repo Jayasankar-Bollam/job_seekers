@@ -32,29 +32,132 @@ const interviewReportSchema = z.object({
     title: z.string().describe("The title of the job for which the interview report is generated"),
 })
 
-async function generateInterviewReport({ resume, selfDescription, jobDescription }) {
 
-    const prompt = `Generate an interview report for a candidate with the following details:
-                        Resume: ${resume}
-                        Self Description: ${selfDescription}
-                        Job Description: ${jobDescription}
-`
+const MODELS = ["gemini-3-flash-preview", "gemini-2.5-flash"]
 
-    const response = await ai.models.generateContent({
-        model: "gemini-3-flash-preview",
-        contents: prompt,
-        config: {
-            responseMimeType: "application/json",
-            responseSchema: zodToJsonSchema(interviewReportSchema),
+async function callGemini(params) {
+    let lastError
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+        // last attempt uses the backup model
+        const model = attempt < 2 ? MODELS[0] : MODELS[1]
+
+        try {
+            return await ai.models.generateContent({ ...params, model })
+        } catch (err) {
+            lastError = err
+            const status = Number(err.status || err.code)
+            const retryable = [429, 500, 503, 504].includes(status)
+            if (!retryable) throw err
+            await new Promise(r => setTimeout(r, 2000 * (attempt + 1)))
         }
-    })
+    }
 
-    return JSON.parse(response.text)
+    throw lastError
 }
 
 
+async function generateInterviewReport({ resume, selfDescription, jobDescription }) {
+
+const prompt = `Generate an interview report for a candidate with the following details:
+Resume: ${resume}
+Self Description: ${selfDescription}
+Job Description: ${jobDescription}
+
+Keep it short and focused:
+- 5 technical questions and 3 behavioral questions
+- Each "answer" in 2-3 sentences
+- Each "intention" in 1 sentence
+- A 7-day preparation plan with at most 3 short tasks per day
+- At most 5 skill gaps`
+
+
+    const response = await callGemini({
+    contents: prompt,
+    config: {
+        responseMimeType: "application/json",
+        responseSchema: zodToJsonSchema(interviewReportSchema),
+        thinkingConfig: { thinkingLevel: "LOW" },
+    }
+})
+
+return JSON.parse(response.text)
+}
+
+// Makes AI text safe to place inside HTML
+function esc(text = "") {
+    return String(text)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+}
+
+function buildResumeHtml(d) {
+    const list = (items = []) =>
+        `<ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`
+
+    const skills = (d.skills || []).map(s =>
+        `<p class="skill"><b>${esc(s.label)}:</b> ${esc(s.items)}</p>`).join("")
+
+    const experience = (d.experience || []).map(e => `
+        <div class="item">
+            <div class="row"><b>${esc(e.role)}</b><span>${esc(e.dates)}</span></div>
+            <div class="sub">${esc(e.org)}</div>
+            ${list(e.bullets)}
+        </div>`).join("")
+
+    const projects = (d.projects || []).map(p => `
+        <div class="item">
+            <div class="row"><b>${esc(p.name)}</b><span>${esc(p.dates)}</span></div>
+            <div class="sub">${esc(p.tech)}</div>
+            ${list(p.bullets)}
+        </div>`).join("")
+
+    const education = (d.education || []).map(e => `
+        <div class="item">
+            <div class="row"><b>${esc(e.school)}</b><span>${esc(e.location)}</span></div>
+            <div class="row"><span>${esc(e.degree)}</span><span>${esc(e.dates)}</span></div>
+        </div>`).join("")
+
+    return `<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: Arial, Helvetica, sans-serif; color: #111; }
+  #resume { font-size: 10.5pt; line-height: 1.3; }
+  h1 { font-size: 2em; text-align: center; letter-spacing: 1px; }
+  .contact { text-align: center; font-size: 0.9em; margin: 3px 0 8px; }
+  h2 { font-size: 1.05em; text-transform: none; border-bottom: 1px solid #111; margin: 9px 0 4px; padding-bottom: 1px; }
+  .row { display: flex; justify-content: space-between; }
+  .sub { font-style: italic; font-size: 0.92em; }
+  .item { margin-bottom: 4px; }
+  ul { margin-left: 16px; }
+  li { margin-bottom: 1px; }
+  .skill { margin-bottom: 1px; }
+</style></head>
+<body><div id="resume">
+  <h1>${esc(d.name)}</h1>
+  <div class="contact">${(d.contact || []).map(esc).join(" | ")}</div>
+
+  <h2>Professional Summary</h2>
+  <p>${esc(d.summary)}</p>
+
+  <h2>Technical Skills</h2>
+  ${skills}
+
+  ${experience ? `<h2>Internships</h2>${experience}` : ""}
+
+  <h2>Projects</h2>
+  ${projects}
+
+  ${(d.certifications || []).length ? `<h2>Certifications &amp; Achievements</h2>${list(d.certifications)}` : ""}
+
+  <h2>Education</h2>
+  ${education}
+</div></body></html>`
+}
+
 async function generatePdfFromHtml(htmlContent) {
-    // Launch options needed to run Chrome on Render (no sandbox, low memory use)
     const browser = await puppeteer.launch({
         headless: true,
         args: [
@@ -68,60 +171,97 @@ async function generatePdfFromHtml(htmlContent) {
     try {
         const page = await browser.newPage()
 
-        // The HTML has no external resources, so no need to wait for network idle
+        // Same width as the PDF content area (A4 minus side margins)
+        await page.setViewport({ width: 688, height: 1000 })
+        await page.emulateMediaType("print")
         await page.setContent(htmlContent, { waitUntil: "domcontentloaded" })
 
-        const pdfBuffer = await page.pdf({
-            format: "A4",
-            printBackground: true, // keeps the colors Gemini adds
-            margin: {
-                top: "20mm",
-                bottom: "20mm",
-                left: "15mm",
-                right: "15mm"
+        // Shrink the font first, then compute a scale if it still doesn't fit
+        const scale = await page.evaluate(() => {
+            const root = document.getElementById("resume")
+            const maxHeight = 1000 // safe usable height in px
+            let size = 10.5
+            while (root.scrollHeight > maxHeight && size > 8) {
+                size -= 0.25
+                root.style.fontSize = size + "pt"
             }
+            return Math.min(1, maxHeight / root.scrollHeight)
         })
 
-        return pdfBuffer
+        return await page.pdf({
+            format: "A4",
+            printBackground: true,
+            pageRanges: "1",
+            scale: Math.max(scale, 0.6),
+            margin: { top: "12mm", bottom: "12mm", left: "14mm", right: "14mm" }
+        })
     } finally {
-        // Always close Chrome, even if something above throws
         await browser.close()
     }
 }
-
 async function generateResumePdf({ resume, selfDescription, jobDescription }) {
 
-    const resumePdfSchema = z.object({
-        html: z.string().describe("The HTML content of the resume which can be converted to PDF using any library like puppeteer")
+    const resumeSchema = z.object({
+        name: z.string(),
+        contact: z.array(z.string()).describe("Phone, email, portfolio, LinkedIn, GitHub"),
+        summary: z.string().describe("2-3 lines, tailored to the job"),
+        skills: z.array(z.object({
+            label: z.string().describe("e.g. Frontend, Backend, Databases"),
+            items: z.string().describe("Comma separated skills")
+        })),
+        experience: z.array(z.object({
+            role: z.string(),
+            org: z.string(),
+            dates: z.string(),
+            bullets: z.array(z.string())
+        })).describe("Internships or jobs"),
+        projects: z.array(z.object({
+            name: z.string(),
+            tech: z.string().describe("Tech stack used"),
+            dates: z.string(),
+            bullets: z.array(z.string())
+        })),
+        certifications: z.array(z.string()),
+        education: z.array(z.object({
+            school: z.string(),
+            location: z.string(),
+            degree: z.string().describe("Degree name with CGPA"),
+            dates: z.string()
+        }))
     })
 
-    const prompt = `Generate resume for a candidate with the following details:
-                        Resume: ${resume}
-                        Self Description: ${selfDescription}
-                        Job Description: ${jobDescription}
+    const prompt = `Create a one-page ATS-friendly resume for this candidate, tailored to the job description.
 
-                        the response should be a JSON object with a single field "html" which contains the HTML content of the resume which can be converted to PDF using any library like puppeteer.
-                        The resume should be tailored for the given job description and should highlight the candidate's strengths and relevant experience. The HTML content should be well-formatted and structured, making it easy to read and visually appealing.
-                        The content of resume should be not sound like it's generated by AI and should be as close as possible to a real human-written resume.
-                        you can highlight the content using some colors or different font styles but the overall design should be simple and professional.
-                        The content should be ATS friendly, i.e. it should be easily parsable by ATS systems without losing important information.
-                        The resume should not be so lengthy, it should ideally be 1-2 pages long when converted to PDF. Focus on quality rather than quantity and make sure to include all the relevant information that can increase the candidate's chances of getting an interview call for the given job description.
-                    `
+Resume: ${resume}
+Self Description: ${selfDescription}
+Job Description: ${jobDescription}
 
-    const response = await ai.models.generateContent({
+Rules:
+- Use only facts from the resume and self description. Never invent skills, companies, numbers or dates.
+- Put the skills and projects most relevant to the job first.
+- Summary: maximum 3 lines.
+- Maximum 2 experience entries with 2 bullets each.
+- Maximum 3 projects with 3 bullets each. Each bullet should fit in 1-2 lines and start with a strong action verb.
+- Skills: group into 6-8 labelled lines.
+- Write like a real person, not like AI. No buzzword stuffing.
+- Copy the name, phone, email and links exactly as written in the resume. Never change them.`
+    const response = await callGemini({
         model: "gemini-3-flash-preview",
         contents: prompt,
         config: {
-            responseMimeType: "application/json",
-            responseSchema: zodToJsonSchema(resumePdfSchema),
-        }
+    responseMimeType: "application/json",
+    responseSchema: zodToJsonSchema(resumeSchema),
+    thinkingConfig: { thinkingLevel: "LOW" },
+    temperature: 0.2,
+}
     })
 
-    const jsonContent = JSON.parse(response.text)
+    const data = JSON.parse(response.text)
+    // Use the name exactly as written at the top of the uploaded resume
+const firstLine = String(resume).split("\n").map(l => l.trim()).find(Boolean)
+if (firstLine && firstLine.length <= 40) data.name = firstLine
 
-    const pdfBuffer = await generatePdfFromHtml(jsonContent.html)
-
-    return pdfBuffer
+    return await generatePdfFromHtml(buildResumeHtml(data))
 }
 
 module.exports = { generateInterviewReport, generateResumePdf }

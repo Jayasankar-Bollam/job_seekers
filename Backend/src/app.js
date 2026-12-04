@@ -139,7 +139,6 @@ app.set("trust proxy", 1);
 const allowedOrigins = [
     "http://localhost:5173",
     "https://job-seekers-dun.vercel.app",
-    "https://interview-ai-resume.vercel.app",
 ];
 
 app.use(
@@ -172,5 +171,7 @@ app.use("/api/interview", interviewRouter);
 app.get("/", (req, res) => {
     res.status(200).send("Interview AI Resume Analyzer API is running!");
 });
+
+app.get("/api/health", (req, res) => res.status(200).send("ok"));
 
 module.exports = app;

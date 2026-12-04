@@ -16,19 +16,27 @@ export const useInterview = () => {
 
     const { loading, setLoading, report, setReport, reports, setReports } = context
 
-    const generateReport = async ({ jobDescription, selfDescription, resumeFile }) => {
-        setLoading(true)
-        try {
-            const response = await generateInterviewReport({ jobDescription, selfDescription, resumeFile })
-            setReport(response.interviewReport)
-            return response.interviewReport
-        } catch (error) {
-            console.log(error)
-            return null
-        } finally {
-            setLoading(false)
-        }
+   const generateReport = async ({ jobDescription, selfDescription, resumeFile }) => {
+    setLoading(true)
+    try {
+        const response = await generateInterviewReport({ jobDescription, selfDescription, resumeFile })
+        setReport(response.interviewReport)
+        return response.interviewReport
+    } catch (error) {
+        console.log(error)
+
+        const status = error.response?.status
+        alert(
+            status === 503 || !status
+                ? "Server is busy or waking up. Please try again in a minute."
+                : "Could not generate the plan. Please try again."
+        )
+
+        return null
+    } finally {
+        setLoading(false)
     }
+}
 
     const getReportById = async (id) => {
         setLoading(true)
